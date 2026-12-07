@@ -1,11 +1,7 @@
-﻿& {
+& {
 $ErrorActionPreference = 'Stop'
-Add-Type -A System.IO.Compression.FileSystem
 if (-not $k -or -not $t) { throw 'Use the full command Claude gave you (it sets $k and $t).' }
 if (-not $DLDST) { $DLDST = Join-Path $env:USERPROFILE 'Downloads' }
-if (-not $DLWORK) { $DLWORK = 'C:\' }
-$zip = Join-Path $DLWORK 'dl.zip'
-Remove-Item $zip, (Join-Path $DLWORK 'dl.bin'), (Join-Path $DLWORK 'dl.part') -ea 0; Remove-Item (Join-Path $DLWORK 'dl-import') -Recurse -Force -ea 0
 [Net.ServicePointManager]::SecurityProtocol = 3072
 $wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'Mozilla/5.0'; $msg = $null
 Write-Host "Waiting for the old server to send (run the send command there) ..."
@@ -14,49 +10,44 @@ for ($i = 0; $i -lt 720 -and -not $msg; $i++) {
   if (-not $msg) { Start-Sleep 10 }
 }
 if (-not $msg) { throw 'Nothing arrived within 2 hours.' }
-$hash, $count, $bytes, $urls = $msg.Split('|'); $count = [int]$count; $bytes = [int64]$bytes
+$hash, $count, $bytes, $relay, $idl = $msg.Split('|'); $count = [int]$count; $bytes = [int64]$bytes; $ids = $idl.Split(',')
 $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = [Convert]::FromBase64String($k)
-$sha = [Security.Cryptography.SHA256]::Create(); $o = [IO.File]::Create($zip); $part = Join-Path $DLWORK 'dl.part'
-Write-Host "Downloading ..."
-foreach ($u in $urls.Split(',')) {
+function Get-Piece($n) {
+  $name = "p$n.bin"
   for ($try = 1; $try -le 4; $try++) {
     try {
-      $dl = $u
-      if ($u -match 'tmpfiles\.org') { $pg = $wc.DownloadString($u); $dl = [regex]::Match($pg, 'class="download" href="([^"]+)"').Groups[1].Value; if (-not $dl) { throw 'no link' } }
-      $wc.DownloadFile($dl, $part); break
-    } catch { if ($try -eq 4) { throw }; Start-Sleep 5 }
+      if ($relay -eq 'tmpfiles') {
+        $u = "https://tmpfiles.org/dl/$($ids[$n])/$name"
+        $dl = [regex]::Match($wc.DownloadString($u), 'class="download" href="([^"]+)"').Groups[1].Value; if (-not $dl) { throw 'no link' }
+      } else { $dl = "https://filebin.net/$t/$name" }
+      $b = $wc.DownloadData($dl)
+      return $aes.CreateDecryptor($aes.Key, $b[0..15]).TransformFinalBlock($b, 16, $b.Length - 16)
+    } catch { if ($try -eq 4) { throw "piece $n failed: $($_.Exception.Message)" }; Start-Sleep 5 }
   }
-  $b = [IO.File]::ReadAllBytes($part); Remove-Item $part
-  $d = $aes.CreateDecryptor($aes.Key, $b[0..15]).TransformFinalBlock($b, 16, $b.Length - 16)
-  [void]$sha.TransformBlock($d, 0, $d.Length, $null, 0); $o.Write($d, 0, $d.Length); Write-Host "  got $u"
 }
-$o.Close(); [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
-if ((($sha.Hash | % { $_.ToString('X2') }) -join '') -ne $hash) { throw 'DOWNLOAD CORRUPT - hash mismatch. Run send again on the old server.' }
-Write-Host "Extracting into $DLDST ..."
-md $DLDST -ea 0 | Out-Null
-$za = [IO.Compression.ZipFile]::OpenRead($zip); $man = @()
-foreach ($e in $za.Entries) {
-  $rel = $e.FullName.Replace('/', '\')
-  if ($rel -eq '__manifest.txt') { $man = (New-Object IO.StreamReader($e.Open())).ReadToEnd() -split "`r?`n"; continue }
-  $p = Join-Path $DLDST $rel
-  if ($rel.EndsWith('\')) { md $p -ea 0 | Out-Null; continue }
-  md (Split-Path $p) -ea 0 | Out-Null
-  [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $p, $true)
+Write-Host "Reading the file list ..."
+$man = [Text.Encoding]::UTF8.GetString((Get-Piece 0)) -split "`r?`n"
+$entries = @(); foreach ($l in $man) { if ($l -and $l -notmatch '^(COUNT|BYTES)\|') { $p = $l.Split('|'); $entries += [pscustomobject]@{ Rel = $p[0]; Len = [int64]$p[1]; Path = (Join-Path $DLDST $p[0]) } } }
+foreach ($e in $entries) { md (Split-Path $e.Path) -ea 0 | Out-Null; if ($e.Len -eq 0) { [IO.File]::Create($e.Path).Close() } }
+$data = @($entries | ? { $_.Len -gt 0 }); $fi = 0; $cur = $null; $left = 0
+$sha = [Security.Cryptography.SHA256]::Create(); $got = 0
+Write-Host ("Receiving {0} files into {1} ..." -f $entries.Count, $DLDST)
+for ($n = 1; $n -lt $ids.Count; $n++) {
+  $d = Get-Piece $n; [void]$sha.TransformBlock($d, 0, $d.Length, $null, 0); $off = 0
+  while ($off -lt $d.Length) {
+    if (-not $cur) { $cur = [IO.File]::Create($data[$fi].Path); $left = $data[$fi].Len }
+    $w = [int][Math]::Min($left, $d.Length - $off); $cur.Write($d, $off, $w); $off += $w; $left -= $w
+    if ($left -eq 0) { $cur.Close(); $cur = $null; $fi++ }
+  }
+  $got += $d.Length; Write-Host ("  piece {0} / {1} ({2:N0} MB)" -f $n, ($ids.Count - 1), ($got/1MB))
 }
-$za.Dispose()
-$missing = @(); $n = 0; $total = 0
-foreach ($l in $man) {
-  if (-not $l -or $l -match '^(COUNT|BYTES)\|') { continue }
-  $p = $l.Split('|'); $f = Join-Path $DLDST $p[0]
-  if ((Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f -Force).Length -eq [int64]$p[1])) { $n++; $total += [int64]$p[1] } else { $missing += $p[0] }
+if ($cur) { $cur.Close() }
+[void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
+$okHash = ((($sha.Hash | % { $_.ToString('X2') }) -join '') -eq $hash)
+$missing = @(); $nOk = 0; $total = 0
+foreach ($e in $entries) { if ((Test-Path -LiteralPath $e.Path) -and ((Get-Item -LiteralPath $e.Path -Force).Length -eq $e.Len)) { $nOk++; $total += $e.Len } else { $missing += $e.Rel } }
+if (-not $okHash -or $missing.Count -gt 0 -or $nOk -ne $count -or $total -ne $bytes) {
+  Write-Host ("IMPORT PROBLEM: expected {0} files / {1:N0} bytes, found {2} / {3:N0}. Hash ok: {4}. Missing or wrong size:" -f $count, $bytes, $nOk, $total, $okHash) -ForegroundColor Red
+  $missing | % { Write-Host "  $_" }; Write-Host "Send Claude a screenshot." -ForegroundColor Yellow
+} else { Write-Host ("IMPORT OK: {0} files, {1:N0} bytes, all match." -f $nOk, $total) -ForegroundColor Green }
 }
-if ($missing.Count -gt 0 -or $n -ne $count -or $total -ne $bytes) {
-  Write-Host ("IMPORT PROBLEM: expected {0} files / {1:N0} bytes, found {2} / {3:N0}. Missing or wrong size:" -f $count, $bytes, $n, $total) -ForegroundColor Red
-  $missing | % { Write-Host "  $_" }; Write-Host "The archive was kept at $zip. Send Claude a screenshot." -ForegroundColor Yellow
-} else {
-  Remove-Item $zip -ea 0
-  Write-Host ("IMPORT OK: {0} files, {1:N0} bytes, all match." -f $n, $total) -ForegroundColor Green
-}
-}
-
-
