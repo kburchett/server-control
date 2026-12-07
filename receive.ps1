@@ -7,7 +7,7 @@ if (-not $DLWORK) { $DLWORK = 'C:\' }
 $zip = Join-Path $DLWORK 'dl.zip'
 Remove-Item $zip, (Join-Path $DLWORK 'dl.bin'), (Join-Path $DLWORK 'dl.part') -ea 0; Remove-Item (Join-Path $DLWORK 'dl-import') -Recurse -Force -ea 0
 [Net.ServicePointManager]::SecurityProtocol = 3072
-$wc = New-Object Net.WebClient; $msg = $null
+$wc = New-Object Net.WebClient; $wc.Headers['User-Agent'] = 'Mozilla/5.0'; $msg = $null
 Write-Host "Waiting for the old server to send (run the send command there) ..."
 for ($i = 0; $i -lt 720 -and -not $msg; $i++) {
   try { $msg = ($wc.DownloadString("https://ntfy.sh/$t/json?poll=1&since=all") -split "`n" | ? { $_ -match '"event":"message"' } | % { ($_ | ConvertFrom-Json).message } | Select -Last 1) } catch { }
@@ -21,8 +21,8 @@ Write-Host "Downloading ..."
 foreach ($u in $urls.Split(',')) {
   for ($try = 1; $try -le 4; $try++) {
     try {
-      $pg = $wc.DownloadString($u); $dl = [regex]::Match($pg, 'class="download" href="([^"]+)"').Groups[1].Value
-      if (-not $dl) { throw 'no link' }
+      $dl = $u
+      if ($u -match 'tmpfiles\.org') { $pg = $wc.DownloadString($u); $dl = [regex]::Match($pg, 'class="download" href="([^"]+)"').Groups[1].Value; if (-not $dl) { throw 'no link' } }
       $wc.DownloadFile($dl, $part); break
     } catch { if ($try -eq 4) { throw }; Start-Sleep 5 }
   }
@@ -58,4 +58,5 @@ if ($missing.Count -gt 0 -or $n -ne $count -or $total -ne $bytes) {
   Write-Host ("IMPORT OK: {0} files, {1:N0} bytes, all match." -f $n, $total) -ForegroundColor Green
 }
 }
+
 
