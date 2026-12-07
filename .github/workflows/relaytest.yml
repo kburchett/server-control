@@ -1,0 +1,17 @@
+name: relaytest
+on: workflow_dispatch
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - name: test
+        run: |
+          set +e
+          head -c 60000000 /dev/urandom > big.bin; head -c 10000000 /dev/urandom > mid.bin
+          echo "== runner IP/org: $(curl -s https://ipinfo.io/org)"
+          BIN=zt$RANDOM$RANDOM
+          echo "== filebin 60MB"; curl -s -m 300 -X POST --data-binary @big.bin "https://filebin.net/$BIN/p1.bin" -o up.json -w 'up %{http_code} %{time_total}s\n'; head -c 200 up.json; echo
+          curl -s -m 300 -L -o dl.bin -w 'dl %{http_code} %{size_download}\n' "https://filebin.net/$BIN/p1.bin"; cmp big.bin dl.bin && echo FILEBIN_SAME
+          echo "== tmpfiles 50MB"; head -c 50000000 big.bin > b50.bin; curl -s -m 300 -F file=@b50.bin https://tmpfiles.org/api/v1/upload -w '\nup %{http_code} %{time_total}s\n' | head -c 300
+          echo "== tmpfiles 10MB"; curl -s -m 300 -F file=@mid.bin https://tmpfiles.org/api/v1/upload -w '\nup %{http_code} %{time_total}s\n' | head -c 300
+          echo "== temp.sh 10MB"; curl -s -m 300 -F file=@mid.bin https://temp.sh/upload -w '\nup %{http_code} %{time_total}s\n' | head -c 300
