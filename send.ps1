@@ -1,30 +1,31 @@
+﻿& {
 $ErrorActionPreference = 'Stop'
 Add-Type -A System.IO.Compression.FileSystem
 if (-not $k -or -not $t) { throw 'Use the full command Claude gave you (it sets $k and $t).' }
-if (-not $SRC) { $SRC = Join-Path $env:USERPROFILE 'Downloads' }
-if (-not $W) { $W = 'C:\' }
-if (-not $CH) { $CH = 50MB }
-$zip = Join-Path $W 'dl.zip'
-Remove-Item $zip, (Join-Path $W 'dl.bin'), 'C:\downloads-export.zip', 'C:\downloads-manifest.txt' -ea 0
-Write-Host "Reading $SRC ..."
-$files = @(Get-ChildItem $SRC -Recurse -File -Force)
+if (-not $DLSRC) { $DLSRC = Join-Path $env:USERPROFILE 'Downloads' }
+if (-not $DLWORK) { $DLWORK = 'C:\' }
+if (-not $DLCH) { $DLCH = 50MB }
+$zip = Join-Path $DLWORK 'dl.zip'
+Remove-Item $zip, (Join-Path $DLWORK 'dl.bin'), 'C:\downloads-export.zip', 'C:\downloads-manifest.txt' -ea 0
+Write-Host "Reading $DLSRC ..."
+$files = @(Get-ChildItem $DLSRC -Recurse -File -Force)
 $bytes = ($files | Measure-Object Length -Sum).Sum
-$free = (New-Object IO.DriveInfo((Split-Path $W -Qualifier))).AvailableFreeSpace
+$free = (New-Object IO.DriveInfo((Split-Path $DLWORK -Qualifier))).AvailableFreeSpace
 Write-Host ("Found {0} files, {1:N0} bytes. Free disk: {2:N0} bytes." -f $files.Count, $bytes, $free)
 if ($free -lt $bytes + 100MB) { Write-Host 'NOT ENOUGH DISK SPACE to make the archive. Free some space and run again.' -ForegroundColor Red; return }
 Write-Host "Zipping..."
-[IO.Compression.ZipFile]::CreateFromDirectory($SRC, $zip, 'Optimal', $false)
+[IO.Compression.ZipFile]::CreateFromDirectory($DLSRC, $zip, 'Optimal', $false)
 $za = [IO.Compression.ZipFile]::Open($zip, 'Update')
-$w = New-Object IO.StreamWriter($za.CreateEntry('__manifest.txt').Open())
-foreach ($f in $files) { $w.WriteLine($f.FullName.Substring($SRC.Length + 1) + '|' + $f.Length) }
-$w.WriteLine("COUNT|$($files.Count)"); $w.WriteLine("BYTES|$bytes"); $w.Close(); $za.Dispose()
+$mw = New-Object IO.StreamWriter($za.CreateEntry('__manifest.txt').Open())
+foreach ($f in $files) { $mw.WriteLine($f.FullName.Substring($DLSRC.Length + 1) + '|' + $f.Length) }
+$mw.WriteLine("COUNT|$($files.Count)"); $mw.WriteLine("BYTES|$bytes"); $mw.Close(); $za.Dispose()
 [Net.ServicePointManager]::SecurityProtocol = 3072
 $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = [Convert]::FromBase64String($k)
 $sha = [Security.Cryptography.SHA256]::Create()
 $fs = [IO.File]::OpenRead($zip); $urls = @(); $part = 0
 Write-Host ("Uploading {0:N0} MB in pieces to the relay..." -f ($fs.Length/1MB))
 while ($fs.Position -lt $fs.Length) {
-  $plain = New-Object byte[] ([Math]::Min($CH, $fs.Length - $fs.Position)); $got = 0
+  $plain = New-Object byte[] ([Math]::Min($DLCH, $fs.Length - $fs.Position)); $got = 0
   while ($got -lt $plain.Length) { $got += $fs.Read($plain, $got, $plain.Length - $got) }
   [void]$sha.TransformBlock($plain, 0, $plain.Length, $null, 0)
   $aes.GenerateIV(); $buf = $aes.IV + $aes.CreateEncryptor().TransformFinalBlock($plain, 0, $plain.Length)
@@ -50,3 +51,5 @@ $hash = ($sha.Hash | % { $_.ToString('X2') }) -join ''
 (New-Object Net.WebClient).UploadString("https://ntfy.sh/$t", "$hash|$($files.Count)|$bytes|" + ($urls -join ',')) | Out-Null
 Remove-Item $zip -ea 0
 Write-Host ("SENT OK: {0} files, {1:N0} bytes. The new server picks it up by itself." -f $files.Count, $bytes) -ForegroundColor Green
+}
+
