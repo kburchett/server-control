@@ -1,10 +1,11 @@
+﻿& {
 $ErrorActionPreference = 'Stop'
 Add-Type -A System.IO.Compression.FileSystem
 if (-not $k -or -not $t) { throw 'Use the full command Claude gave you (it sets $k and $t).' }
-if (-not $DST) { $DST = Join-Path $env:USERPROFILE 'Downloads' }
-if (-not $W) { $W = 'C:\' }
-$zip = Join-Path $W 'dl.zip'
-Remove-Item $zip, (Join-Path $W 'dl.bin'), (Join-Path $W 'dl.part') -ea 0; Remove-Item (Join-Path $W 'dl-import') -Recurse -Force -ea 0
+if (-not $DLDST) { $DLDST = Join-Path $env:USERPROFILE 'Downloads' }
+if (-not $DLWORK) { $DLWORK = 'C:\' }
+$zip = Join-Path $DLWORK 'dl.zip'
+Remove-Item $zip, (Join-Path $DLWORK 'dl.bin'), (Join-Path $DLWORK 'dl.part') -ea 0; Remove-Item (Join-Path $DLWORK 'dl-import') -Recurse -Force -ea 0
 [Net.ServicePointManager]::SecurityProtocol = 3072
 $wc = New-Object Net.WebClient; $msg = $null
 Write-Host "Waiting for the old server to send (run the send command there) ..."
@@ -15,7 +16,7 @@ for ($i = 0; $i -lt 720 -and -not $msg; $i++) {
 if (-not $msg) { throw 'Nothing arrived within 2 hours.' }
 $hash, $count, $bytes, $urls = $msg.Split('|'); $count = [int]$count; $bytes = [int64]$bytes
 $aes = [Security.Cryptography.Aes]::Create(); $aes.Key = [Convert]::FromBase64String($k)
-$sha = [Security.Cryptography.SHA256]::Create(); $o = [IO.File]::Create($zip); $part = Join-Path $W 'dl.part'
+$sha = [Security.Cryptography.SHA256]::Create(); $o = [IO.File]::Create($zip); $part = Join-Path $DLWORK 'dl.part'
 Write-Host "Downloading ..."
 foreach ($u in $urls.Split(',')) {
   for ($try = 1; $try -le 4; $try++) {
@@ -31,13 +32,13 @@ foreach ($u in $urls.Split(',')) {
 }
 $o.Close(); [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
 if ((($sha.Hash | % { $_.ToString('X2') }) -join '') -ne $hash) { throw 'DOWNLOAD CORRUPT - hash mismatch. Run send again on the old server.' }
-Write-Host "Extracting into $DST ..."
-md $DST -ea 0 | Out-Null
+Write-Host "Extracting into $DLDST ..."
+md $DLDST -ea 0 | Out-Null
 $za = [IO.Compression.ZipFile]::OpenRead($zip); $man = @()
 foreach ($e in $za.Entries) {
   $rel = $e.FullName.Replace('/', '\')
   if ($rel -eq '__manifest.txt') { $man = (New-Object IO.StreamReader($e.Open())).ReadToEnd() -split "`r?`n"; continue }
-  $p = Join-Path $DST $rel
+  $p = Join-Path $DLDST $rel
   if ($rel.EndsWith('\')) { md $p -ea 0 | Out-Null; continue }
   md (Split-Path $p) -ea 0 | Out-Null
   [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $p, $true)
@@ -46,7 +47,7 @@ $za.Dispose()
 $missing = @(); $n = 0; $total = 0
 foreach ($l in $man) {
   if (-not $l -or $l -match '^(COUNT|BYTES)\|') { continue }
-  $p = $l.Split('|'); $f = Join-Path $DST $p[0]
+  $p = $l.Split('|'); $f = Join-Path $DLDST $p[0]
   if ((Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f -Force).Length -eq [int64]$p[1])) { $n++; $total += [int64]$p[1] } else { $missing += $p[0] }
 }
 if ($missing.Count -gt 0 -or $n -ne $count -or $total -ne $bytes) {
@@ -56,3 +57,5 @@ if ($missing.Count -gt 0 -or $n -ne $count -or $total -ne $bytes) {
   Remove-Item $zip -ea 0
   Write-Host ("IMPORT OK: {0} files, {1:N0} bytes, all match." -f $n, $total) -ForegroundColor Green
 }
+}
+
