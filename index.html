@@ -31,13 +31,13 @@ code{background:#0003;padding:2px 6px;border-radius:6px}
 const m = location.hash.match(/k=([A-Za-z0-9+/=]+)/);
 try { if (m) { localStorage.setItem('k', m[1]); history.replaceState(null, '', location.pathname); } } catch (e) {}
 let TOKEN = ''; try { TOKEN = atob(localStorage.getItem('k') || ''); } catch (e) {}
-const API = 'https://api.github.com/user/codespaces/win2012-tailscale-qwgvwvwqgx7fxw74';
+const API = 'https://api.github.com/user/codespaces/win2012-q7946464967c45x6';
 const H = {Authorization: 'Bearer ' + TOKEN, Accept: 'application/vnd.github+json'};
 const $ = id => document.getElementById(id);
 let onSince = null;
 
 const LOOK = {
-  Available:   ['ON', 'var(--on)', 'Connect in MobaXterm: <code>100.73.12.49</code> port <code>3389</code>'],
+  Available:   ['ON', 'var(--on)', 'Connect in MobaXterm: <code>100.123.91.78</code> port <code>3389</code>'],
   Shutdown:    ['OFF', 'var(--off)', 'Not using any hours.'],
   Starting:    ['Starting…', 'var(--wait)', 'Usually under a minute.'],
   Queued:      ['Starting…', 'var(--wait)', 'Usually under a minute.'],
